@@ -78,6 +78,7 @@ const axios = require('axios');
 const { getSettings, saveSettings, updateSettings } = require('./lib/settings');
 const { getVault } = require('./lib/vault');
 const { logMessage, formatUserLabel, isSenderMe } = require('./lib/logger');
+const { handlePossibleDecryptFailure } = require('./lib/sessionRecovery');
 
 // ── Suppress noisy Baileys/libsignal session debug spam ──
 // libsignal uses console.info("Closing session:", session), console.warn, etc.
@@ -543,6 +544,13 @@ function registerSocketEvents(sock) {
     sock.ev.removeAllListeners('messages.upsert');
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (type !== 'notify') return;
+
+        // Self-heal desynced Signal sessions (e.g. caused by a message type this
+        // Baileys can't decrypt, like the newer audio sticker). These arrive
+        // with no decrypted .message, so they're handled here before the filter.
+        for (const msg of messages) {
+            handlePossibleDecryptFailure(msg, AUTH_FOLDER).catch(() => {});
+        }
 
         const tasks = messages
             .filter(msg => msg.message)
